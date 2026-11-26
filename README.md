@@ -84,49 +84,120 @@ Envía los cuerpos como JSON. Para las rutas que requieren JWT, incluye `Authori
 
 Cada libro representa **un ejemplar físico**. Dos copias pueden tener el mismo ISBN y cada una se presta por su propio `id`. En `POST /api/loans` envía `book_id`, `borrower_name`, `borrower_reference` (carnet o código del lector) y `due_on` en formato `AAAA-MM-DD`. La API toma la fecha del préstamo y la identidad del bibliotecario de la petición autenticada. La fecha prevista se interpreta con `APP_TIMEZONE`, configurado para El Salvador.
 
-## Probar el flujo desde PowerShell
+## Requisitos solicitados
 
-Deja el servidor abierto y usa una segunda terminal. En el primer bloque, escribe el correo y elige la contraseña de tu cuenta local. Ejecuta la línea de registro una sola vez por correo.
+| Requisito | Evidencia en el repositorio |
+| --- | --- |
+| Código fuente completo de Laravel 12 | La lógica de la API está en [app/](app/). El proyecto incluye [artisan](artisan), el [arranque de Laravel](bootstrap/app.php) y las dependencias declaradas en [composer.json](composer.json) con sus versiones fijadas en [composer.lock](composer.lock). |
+| Migraciones de base de datos | [database/migrations/](database/migrations/) contiene cinco migraciones para usuarios, caché, trabajos en cola, libros y préstamos. |
+| Modelos User y Book | [User.php](app/Models/User.php) representa al usuario autenticado con JWT. [Book.php](app/Models/Book.php) representa un ejemplar del catálogo y su estado de préstamo. |
+| Controladores AuthController y BookController | [AuthController.php](app/Http/Controllers/AuthController.php) gestiona el registro, el inicio y cierre de sesión y la consulta del perfil. [BookController.php](app/Http/Controllers/BookController.php) permite listar, consultar, crear, actualizar y eliminar libros. |
+| Rutas de la API | [routes/api.php](routes/api.php) define las rutas de autenticación y el CRUD de libros. El perfil, el cierre de sesión y las operaciones sobre libros requieren un JWT mediante el middleware `auth:api`. |
+| Plantilla de configuración | [.env.example](.env.example) contiene las variables de conexión a MySQL, la clave de Laravel (`APP_KEY`), el secreto de firma (`JWT_SECRET`) y la duración del token (`JWT_TTL`). |
+| Exclusiones de Git | [.gitignore](.gitignore) excluye las credenciales locales de `.env`, las dependencias de `vendor/` y los archivos generados. La regla `!.env.example` permite publicar la plantilla de configuración. |
 
-```powershell
-$api = 'http://127.0.0.1:8000/api'
-$json = 'application/json; charset=utf-8'
-$cred = Get-Credential -UserName 'ana@example.test' -Message 'Ingresa la contraseña local de tu bibliotecario'
-$login = @{ email = $cred.UserName; password = $cred.GetNetworkCredential().Password }
-$registro = $login + @{ name = 'Ana' }
-Invoke-RestMethod -Method Post -Uri "$api/auth/register" -ContentType $json -Body ($registro | ConvertTo-Json)
 
-$sesion = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType $json -Body ($login | ConvertTo-Json)
-$headers = @{ Authorization = "Bearer $($sesion.access_token)" }
-Invoke-RestMethod -Uri "$api/auth/me" -Headers $headers
-```
+## Probar el flujo en Postman
 
-Crea un ejemplar y presta ese mismo `id`. El ejemplo fija el vencimiento a siete días de hoy.
+Con MySQL y la API en ejecución, abre Postman y crea una colección. La URL base local es `http://127.0.0.1:8000/api`. Si Laravel muestra otro puerto al arrancar, usa ese puerto en las peticiones. Para cada prueba, selecciona el método, pega la URL, prepara los campos indicados y pulsa **Send**. Para enviar JSON utiliza **Body → raw → JSON**.
 
-```powershell
-$libro = @{ title = 'Cuentos de barro'; author = 'Salarrué' }
-$ejemplar = (Invoke-RestMethod -Method Post -Uri "$api/books" -Headers $headers -ContentType $json -Body ($libro | ConvertTo-Json)).data
-$datos = @{
-    book_id = $ejemplar.id
-    borrower_name = 'María López'
-    borrower_reference = 'L-001'
-    due_on = (Get-Date).AddDays(7).ToString('yyyy-MM-dd')
+### Registro e inicio de sesión
+
+1. Envía **POST** a `http://127.0.0.1:8000/api/auth/register` con **Authorization → No Auth** y el siguiente JSON. Usa un correo nuevo para la prueba. Espera **201 Created**.
+
+   ```json
+   {
+     "name": "Ana López",
+     "email": "ana.postman@example.test",
+     "password": "LecturaDemo2026!"
+   }
+   ```
+
+2. Envía **POST** a `http://127.0.0.1:8000/api/auth/login` con **No Auth** y las mismas credenciales. Espera **200 OK** y copia el valor de `access_token`.
+
+   ```json
+   {
+     "email": "ana.postman@example.test",
+     "password": "LecturaDemo2026!"
+   }
+   ```
+
+   Si cargaste los datos opcionales, también puedes iniciar sesión con `demo.biblioteca@example.test` y `BibliotecaDemo2026!`.
+
+3. Envía **GET** a `http://127.0.0.1:8000/api/books` con **No Auth**. Espera **401 Unauthorized**. A continuación, en **Authorization** de la colección elige **Bearer Token** y pega el token sin comillas. En las peticiones protegidas usa **Inherit auth from parent**. Envía **GET** a `http://127.0.0.1:8000/api/auth/me` y comprueba que responde **200 OK** con el correo de tu usuario.
+
+### Catálogo de libros
+
+Crea un ejemplar para esta prueba. Copia el número de `data.id` que devuelve el POST. En los ejemplos, el libro tiene ID **12**. Sustituye el 12 por el ID de tu ejemplar de prueba cada vez que aparezca, incluida la petición DELETE. Escribe el número directamente en la URL.
+
+**POST** `http://127.0.0.1:8000/api/books`
+
+```json
+{
+  "title": "Cuentos de barro",
+  "author": "Salarrué"
 }
-$prestamo = (Invoke-RestMethod -Method Post -Uri "$api/loans" -Headers $headers -ContentType $json -Body ($datos | ConvertTo-Json)).data
-Invoke-RestMethod -Uri "$api/loans?status=active" -Headers $headers
-Invoke-RestMethod -Method Patch -Uri "$api/loans/$($prestamo.id)/return" -Headers $headers
-Invoke-RestMethod -Method Post -Uri "$api/auth/logout" -Headers $headers
 ```
 
-Comprueba la revocación reutilizando el mismo token. El resultado esperado es `401`.
+Resultado esperado **201** y el ID del nuevo ejemplar.
 
-```powershell
-try {
-    Invoke-RestMethod -Uri "$api/books" -Headers $headers -ErrorAction Stop
-} catch {
-    [int]$_.Exception.Response.StatusCode
+**GET** `http://127.0.0.1:8000/api/books`
+
+Body vacío.
+
+Resultado esperado **200** y el catálogo paginado en `data`.
+
+**GET** `http://127.0.0.1:8000/api/books/12`
+
+Body vacío.
+
+Resultado esperado **200** con el título y el autor enviados.
+
+**PATCH** `http://127.0.0.1:8000/api/books/12`
+
+```json
+{
+  "title": "Cuentos de barro (prueba)"
 }
 ```
+
+Resultado esperado **200**. Cambia el título y se conserva el autor.
+
+**PUT** `http://127.0.0.1:8000/api/books/12`
+
+```json
+{
+  "title": "Cuentos de barro",
+  "author": "Salarrué"
+}
+```
+
+Resultado esperado **200** con los datos actualizados.
+
+### Préstamo y devolución
+
+1. Envía **POST** a `http://127.0.0.1:8000/api/loans` con el siguiente cuerpo. Cambia la fecha de ejemplo por una fecha futura. En `book_id`, escribe el ID de tu ejemplar como número.
+
+   ```json
+   {
+     "book_id": 12,
+     "borrower_name": "Ana López",
+     "borrower_reference": "LECTOR-001",
+     "due_on": "2030-12-15"
+   }
+   ```
+
+2. Espera **201 Created**. Copia el `data.id` de esta respuesta: identifica el préstamo. Para la devolución se usa **9** como ejemplo. Envía **GET** a `http://127.0.0.1:8000/api/loans?status=active&book_id=12` y comprueba que aparece el préstamo.
+3. Sustituye el 9 por el ID real del préstamo y envía **PATCH** a `http://127.0.0.1:8000/api/loans/9/return` con **Body → none**. Espera **200 OK** con una fecha en `data.returned_at`.
+
+### Eliminación y cierre de sesión
+
+| Método | URL | Resultado esperado |
+| --- | --- | --- |
+| DELETE | `http://127.0.0.1:8000/api/books/12` | **204 No Content** al eliminar el ejemplar de prueba después de devolverlo. |
+| GET | `http://127.0.0.1:8000/api/books/12` | **404 Not Found** al consultar el ejemplar eliminado. |
+| POST | `http://127.0.0.1:8000/api/auth/logout` | **204 No Content** al cerrar sesión con el token actual. |
+| GET | `http://127.0.0.1:8000/api/auth/me` | **401 Unauthorized** al reutilizar exactamente el mismo token. |
 
 ## Credenciales y control de acceso
 
